@@ -74,7 +74,9 @@ class ScheduleScraper:
             if not headers or headers[0].upper() not in {"POSLIJE PODNE", "UJUTRO", "PRIJE PODNE"}:
                 continue
             heading = table.find_previous(string=re.compile(r"IZMJENE U RASPOREDU", re.IGNORECASE))
-            change_date = cls._parse_heading_date(heading or "")
+            heading_paragraph = heading.find_parent("p") if heading else None
+            heading_text = heading_paragraph.get_text(" ", strip=True) if heading_paragraph else heading or ""
+            change_date = cls._parse_heading_date(heading_text)
             for row in rows[1:]:
                 cells = [cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])]
                 if not cells or cells[0].strip().upper() != "2.F":
@@ -104,13 +106,14 @@ class ScheduleScraper:
     @staticmethod
     def _parse_heading_date(heading: str) -> str | None:
         months = {"SIJEČNJA": 1, "VELJAČE": 2, "OŽUJKA": 3, "TRAVNJA": 4, "SVIBNJA": 5, "LIPNJA": 6, "SRPNJA": 7, "KOLOVOZA": 8, "RUJNA": 9, "LISTOPADA": 10, "STUDENOGA": 11, "PROSINCA": 12}
-        match = re.search(r"(\d{1,2})\.\s*([A-ZČĆŽŠĐ]+)\s+(\d{4})", heading.upper())
+        match = re.search(r"(\d(?:\s*\d)?)\s*\.\s*([A-ZČĆŽŠĐ]+)\s+(\d{4})", heading.upper())
         if not match:
             return None
         month = months.get(match.group(2))
         if not month:
             return None
-        return date(int(match.group(3)), month, int(match.group(1))).isoformat()
+        day = int(re.sub(r"\s+", "", match.group(1)))
+        return date(int(match.group(3)), month, day).isoformat()
 
     @staticmethod
     def _extract_2f(text: str, source: str) -> list[dict]:
