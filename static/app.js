@@ -276,6 +276,37 @@ const subjectAt = (shift, dayKey, index) => {
 	return typeof entry === 'object' ? entry['group' + selectedGroup] || '' : entry;
 };
 
+// Matching notice for (shift, dateKey, index) - same rules as renderShift:
+// a notice applies when it targets the day's date and the shift that owns the day.
+const slotNotice = (shift, dateKey, index) => {
+	const data = window.appData;
+	if (!data || !data.schedule || !data.notices) return null;
+	const schedule = data.schedule;
+	const shiftMap = schedule.shift_map || { odd: 'A', even: 'B' };
+	const iso = isoWeek(dateKey);
+	const dateShift = shiftMap[iso % 2 ? 'odd' : 'even'];
+	if (dateShift !== shift) return null;
+	const noticePeriodMap = (schedule.notice_period_map && schedule.notice_period_map[shift]) || {};
+	const period = periodsByShift[shift][index] && String(periodsByShift[shift][index].period);
+	if (!period) return null;
+	const notice = (data.notices.notices || []).find(
+		(item) =>
+			item.date === dateKey &&
+			(noticePeriodMap[String(item.period).replace('.', '')] || String(item.period).replace('.', '')) === period
+	);
+	return notice || null;
+};
+
+// Subject of the selected group at (shift, dayKey, index), with notice
+// overrides applied: cancelled slots become empty, replacements replace the subject.
+const effectiveSubjectAt = (shift, dayKey, dateKey, index) => {
+	const subject = subjectAt(shift, dayKey, index);
+	const notice = slotNotice(shift, dateKey, index);
+	if (!notice) return subject;
+	if (notice.kind === 'cancelled') return '';
+	return notice.subject || subject;
+};
+
 const timeFormatter = new Intl.DateTimeFormat('en-GB', {
 	hour: '2-digit',
 	minute: '2-digit',
@@ -299,22 +330,34 @@ function countdownText() {
 	if (!shift || dayIdx < 1 || dayIdx > 5 || isHolidayOrTrip) return 'Nema nastave';
 
 	const dayKey = weekdays[dayIdx - 1][0];
+	const dateKey = data.today.date;
 	const periods = periodsByShift[shift];
 
 	const parts = timeFormatter.formatToParts(new Date());
 	const get = (t) => Number(parts.find((p) => p.type === t)?.value || 0);
 	const now = get('hour') * 3600 + get('minute') * 60 + get('second');
 
+	// Indeks perioda na kojima odabrana grupa stvarno ima nastavku
+	// (prazni slots i otkazane notice-e se ne smatraju aktivnim satovima).
+	const classIdxs = [];
+	for (let i = 0; i < periods.length; i++) {
+		if (effectiveSubjectAt(shift, dayKey, dateKey, i)) classIdxs.push(i);
+	}
+	if (classIdxs.length === 0) return 'Nema nastave';
+	const firstIdx = classIdxs[0];
+
 	// prije prvog sata
-	if (now < toSec(periods[0].start)) {
-		return `Do početnog sata: ${fmtCountdown(toSec(periods[0].start) - now)}`;
+	if (now < toSec(periods[firstIdx].start)) {
+		return `Do početnog sata: ${fmtCountdown(toSec(periods[firstIdx].start) - now)}`;
 	}
 
-	for (let i = 0; i < periods.length; i++) {
+	for (let k = 0; k < classIdxs.length; k++) {
+		const i = classIdxs[k];
 		const start = toSec(periods[i].start);
 		const end = toSec(periods[i].end);
-		const next = periods[i + 1];
-		const nextSubject = next ? subjectAt(shift, dayKey, i + 1) : '';
+		const nextPos = classIdxs[k + 1];
+		const next = nextPos !== undefined ? periods[nextPos] : null;
+		const nextSubject = next ? effectiveSubjectAt(shift, dayKey, dateKey, nextPos) : '';
 		const nextLabel = next ? ` | Sljedeće: ${nextSubject || 'Slobodno'}` : ' | Zadnji sat';
 
 		if (now >= start && now < end) {
